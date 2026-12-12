@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive,nosnippet">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#242821">
+<title>Paseo por la casa</title>
+<style id="welcomeStyle">
+*{box-sizing:border-box}
+body{margin:0;background:#242821;color:#f7efdf;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+main{width:100%;height:100vh;height:100dvh;display:grid;place-items:center;padding:24px;text-align:center}
+section{width:min(100%,400px)}
+svg{height:60px;width:60px;stroke:#e6d6b7;fill:none;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round}
+h1{font:normal clamp(31px,5vw,41px) Georgia,serif;letter-spacing:-.03em;margin:19px 0 0}
+p{margin:12px auto;font-size:16px;color:#ddd5c5;min-height:1.5em}
+progress{overflow:hidden;appearance:none;border:0;border-radius:4px;width:min(78%,265px);height:5px;background:#ffffff25;color:#eddabd}
+progress::-webkit-progress-bar{background:transparent}
+progress::-webkit-progress-value{background:#eddabd;border-radius:4px;transition:width .25s ease}
+progress::-moz-progress-bar{background:#eddabd;border-radius:4px}
+button{color:#282a23;background:#f8edda;border:0;border-radius:100px;padding:13px 22px;font:inherit;cursor:pointer;margin-top:8px}
+</style></head>
+<body><main><section>
+<svg aria-hidden="true" viewBox="0 0 40 40"><path d="M5 36V13L20 4l15 9v23H5M13 36V22a7 7 0 0114 0v14M20 35V22m0 9c-6 0-5-7-5-7s5 2 5 7m0-4s4 0 4-6q-4 2-4 6"/></svg>
+<h1>Paseo por la casa</h1>
+<p id="statusText" role="status">Preparando el paseo…</p>
+<progress id="progressBar" aria-label="Descarga de la visita" value="0" max="100"></progress>
+<button id="retry" hidden>Volver a intentar</button>
+<noscript>Activa JavaScript para comenzar la visita.</noscript>
+</section></main>
+<script>
+(async function(){
+ const parts=[["sala-0.bin",4000028],["sala-1.bin",4000028],["sala-2.bin",4000028],["sala-3.bin",4000028],["sala-4.bin",4000028],["sala-5.bin",4000028],["sala-6.bin",4000028],["sala-7.bin",1108437]]
+ const msg=document.getElementById('statusText'),bar=document.getElementById('progressBar'),retry=document.getElementById('retry')
+ const code=location.hash.slice(1)
+ const invalid='Abre el enlace completo que te han enviado, incluida la parte que empieza por #.'
+ function stop(text,canReload=false){
+  bar.hidden=true;msg.textContent=text;retry.hidden=!canReload
+  retry.onclick=()=>location.reload()
+ }
+ if(!/^[a-f0-9]{32}$/i.test(code))return stop(invalid)
+ if(!globalThis.crypto?.subtle||!window.DecompressionStream)return stop('Abre el enlace en una versión reciente de Chrome, Safari, Firefox o Edge.')
+ const bytes=Uint8Array.from(code.match(/../g),v=>parseInt(v,16))
+ let complete=0
+ const total=parts.reduce((sum,p)=>sum+p[1],0)
+ function report(count){
+  complete+=count;bar.value=Math.min(100,100*complete/total)
+  msg.textContent='Cargando la casa · '+Math.floor(bar.value)+' %'
+ }
+ const sleep=t=>new Promise(r=>setTimeout(r,t))
+ async function readPart([filename,size]){
+  for(let n=0;n<3;n++){
+   let received=0
+   const abort=new AbortController()
+   const timer=setTimeout(()=>abort.abort(),90000)
+   try{
+    const response=await fetch('./'+filename,{signal:abort.signal,cache:n?'reload':'default',referrerPolicy:'no-referrer'})
+    if(!response.ok)throw Error('Descarga')
+    const buffer=new Uint8Array(size)
+    const reader=response.body.getReader()
+    while(true){
+     const {value,done}=await reader.read()
+     if(done)break
+     buffer.set(value,received);received+=value.length;report(value.length)
+    }
+    if(received!==size)throw Error('Descarga incompleta')
+    return buffer
+   }catch(error){
+    report(-received)
+    if(n===2)throw error
+    await sleep(600*(n+1))
+   }finally{clearTimeout(timer)}
+  }
+ }
+ try{
+  const k=await crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt'])
+  const chunks=new Array(parts.length)
+  let next=0
+  async function worker(){
+   while(next<parts.length){
+    const j=next++
+    const part=await readPart(parts[j])
+    chunks[j]=await crypto.subtle.decrypt({name:'AES-GCM',iv:part.subarray(0,12)},k,part.subarray(12))
+   }
+  }
+  await Promise.all([worker(),worker(),worker()])
+  msg.textContent='Preparando el paseo…'
+  const stream=new Blob(chunks).stream().pipeThrough(new DecompressionStream('gzip'))
+  chunks.length=0
+  const source=await new Response(stream).text()
+  const page=new DOMParser().parseFromString(source,'text/html')
+  const original=page.querySelector('script')
+  if(!original||!page.getElementById('view'))throw Error('Formato')
+  const program=document.createElement('script')
+  program.textContent=original.textContent
+  original.remove()
+  document.title=page.title
+  document.getElementById('welcomeStyle').replaceWith(page.querySelector('style'))
+  document.body.replaceChildren(...page.body.childNodes)
+  document.body.appendChild(program)
+ }catch(error){
+  if(error.name==='OperationError')stop(invalid)
+  else stop('No se ha podido cargar la visita. Comprueba tu conexión e inténtalo otra vez.',true)
+ }
+})()
+</script></body></html>
